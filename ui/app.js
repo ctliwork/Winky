@@ -788,8 +788,12 @@
   function copyText(text) {
     if (text) navigator.clipboard?.writeText(text).catch(() => {});
   }
+  let lastPaste = 0;
   async function pasteInto(pane = focusPane()) {
     if (!pane?.alive) return;
+    const now = Date.now();
+    if (now - lastPaste < 300) return; // one click, one paste
+    lastPaste = now;
     const text = await navigator.clipboard?.readText().catch(() => '');
     if (text) { pane.xt.focus(); pane.xt.paste(text); }
   }
@@ -807,6 +811,15 @@
       if (pane.xt.hasSelection()) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); }
       else pasteInto(pane);
     }, true);
+    // Winky handles the right button itself: don't also report it to the app.
+    // Under ConPTY the shell's console can ask for mouse input, and it pastes
+    // on a right-click too, which pasted everything twice.
+    const ownRight = (ev) => {
+      if (ev.button !== 2 || settings.rightClick === 'menu' || ev.shiftKey) return;
+      ev.stopPropagation();
+      if (ev.type === 'mousedown') ev.preventDefault();
+    };
+    for (const t of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) pane.host.addEventListener(t, ownRight, true);
     pane.host.addEventListener('wheel', (ev) => {
       if (!ev.ctrlKey) return;
       ev.preventDefault();
