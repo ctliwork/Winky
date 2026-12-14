@@ -100,12 +100,19 @@ function global:prompt {
   "$done$e]133;A$e\$cwd" + $out + "$e]133;B$e\"
 }"#;
 
+/// Shift+Enter reaches the shell as Alt+Enter (ESC CR: a terminal can't
+/// send a shifted Enter), which also means "new line" to Claude Code; so in
+/// PowerShell, Alt+Enter adds a line, as Shift+Enter does in a console.
+const PS_KEYS: &str = r#"if (Get-Command Set-PSReadLineKeyHandler -ErrorAction Ignore) {
+  Set-PSReadLineKeyHandler -Chord 'Alt+Enter' -Function AddLine
+}"#;
+
 /// Colors `ls` / `dir` in PowerShell like Linux's ls (see the script).
 const PS_LS_COLORS: &str = include_str!("ls-colors.ps1");
 
 /// What every PowerShell pane runs first.
 fn ps_startup() -> String {
-    format!("{PS_LS_COLORS}\n{PS_CWD_HOOK}")
+    format!("{PS_LS_COLORS}\n{PS_KEYS}\n{PS_CWD_HOOK}")
 }
 
 /// The same for Command Prompt, through its PROMPT variable ($e is Escape).

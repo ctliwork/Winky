@@ -988,8 +988,13 @@
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'k') focusPane()?.xt.clear();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'e') toggleSidebar();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'a') openAssistant('claude');
-    // Shift+Enter: a new line in Claude Code / Codex's prompt (Ctrl+J), not send.
-    else if (ev.key === 'Enter' && ev.shiftKey && !ctrl && !ev.altKey && !inField && !ev.isComposing && focusPane()?.launcher) sendText(focusPane(), '\n');
+    // Shift+Enter: a new line, not send. A terminal has no shifted Enter, so
+    // send what Claude Code (and PowerShell, set up for it) read as one:
+    // Alt+Enter (ESC CR); Codex takes Ctrl+J.
+    else if (ev.key === 'Enter' && ev.shiftKey && !ctrl && !ev.altKey && !inField && !ev.isComposing && focusPane()) {
+      const pane = focusPane();
+      sendText(pane, pane.launcher === 'codex' ? '\n' : '\x1b\r');
+    }
     else if (ctrl && !ev.altKey && (ev.key === ',' || ev.code === 'Comma')) openSettings();
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Equal' || ev.code === 'NumpadAdd')) setZoom(zoom + 1);
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Minus' || ev.code === 'NumpadSubtract')) setZoom(zoom - 1);
