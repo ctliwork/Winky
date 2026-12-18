@@ -110,6 +110,12 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 .tab:not(.active):hover .tt { opacity: 1; }
 .tab .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab.dead .tt { font-style: italic; }
+.tab .lk { flex: none; font-size: 11px; opacity: 0.8; filter: grayscale(1); }
+.tab.editing { cursor: text; }
+.tab .tab-name {
+  flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--chrome-solid);
+  border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none;
+}
 .tab.dragging { opacity: 0.5; }
 .spacer { flex: 1; }
 

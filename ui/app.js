@@ -464,9 +464,11 @@
     closeSearch(false);
   }
 
+  const LOCK_ICON = '🔒';
   const panesIn = (tab) => $$('.pane', tab.root).map((el) => [...panes.values()].find((p) => p.el === el)).filter(Boolean);
 
   function tabTitle(tab) {
+    if (tab.name) return tab.name; // named by the user
     const p = tab.focus || panesIn(tab)[0];
     if (!p) return 'Winky';
     const prof = profileOf(p.profile).name;
@@ -477,7 +479,9 @@
     return p.cwd ? `${baseName(p.cwd)} — ${prof}` : prof;
   }
 
+  let renaming = null; // the tab whose name is being edited: left as it is
   function renderTabs() {
+    if (renaming) return;
     tabsEl.textContent = '';
     for (const tab of tabs) {
       const el = h('div', `tab${tab === active ? ' active' : ''}`);
@@ -486,11 +490,16 @@
       const n = panesIn(tab).length;
       const state = tabState(tab);
       const aiTitle = tab.focus?.launcher && tab.focus.title ? `\n${tab.focus.title}` : '';
-      el.title = `${title}${aiTitle}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}${state ? `\n${AI_LABEL[state]}` : ''}\n（滑鼠中鍵關閉）`;
+      el.title = `${title}${aiTitle}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}${state ? `\n${AI_LABEL[state]}` : ''}\n${tab.locked ? '（已鎖定，不會被關閉）' : '（滑鼠中鍵關閉，按兩下重新命名）'}`;
+      if (tab.locked) el.classList.add('locked');
       if (state) el.appendChild(h('span', `st ${state}`));
       else if (panesIn(tab).some((p) => p.launcher)) el.appendChild(h('span', 'ai-ic', AI[panesIn(tab).find((p) => p.launcher).launcher].icon));
       el.appendChild(h('span', 'tt', title));
+      if (tab.locked) el.appendChild(h('span', 'lk', LOCK_ICON));
+      el.addEventListener('dblclick', (ev) => ev.stopPropagation()); // not "new tab" (the bar's)
       el.addEventListener('mousedown', (ev) => {
+        // A click redraws the tabs, so a double click is told by its count.
+        if (ev.button === 0 && ev.detail === 2) { ev.preventDefault(); renameTab(tab); return; }
         // Middle click closes the tab (there is no ✕ on tabs).
         if (ev.button === 1) { ev.preventDefault(); closeTab(tab); return; }
         if (ev.button === 0) { showTab(tab); startTabDrag(ev, tab); }
@@ -531,7 +540,60 @@
     window.addEventListener('mouseup', up);
   }
 
-  function closeTab(tab) {
+  // Rename a tab in place: Enter keeps the name, Esc cancels, an empty
+  // name goes back to the automatic title.
+  function renameTab(tab) {
+    if (renaming) return;
+    if (tab !== active) showTab(tab);
+    // after showTab's own focus on the terminal
+    setTimeout(() => editTabName(tab), 0);
+  }
+  function editTabName(tab) {
+    if (renaming || !tabs.includes(tab)) return;
+    const el = $$('.tab', tabsEl)[tabs.indexOf(tab)];
+    const tt = el?.querySelector('.tt');
+    if (!tt) return;
+    el.classList.add('editing');
+    renaming = tab;
+    const input = h('input', 'tab-name');
+    input.value = tab.name || tabTitle(tab);
+    input.placeholder = '留空＝自動';
+    input.spellcheck = false;
+    tt.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (keep) => {
+      if (done) return;
+      done = true;
+      if (keep) tab.name = input.value.trim();
+      renaming = null;
+      renderTabs();
+      saveSession();
+      focusTerm(tab.focus);
+    };
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); finish(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+  }
+  function toggleLock(tab) {
+    tab.locked = !tab.locked;
+    renderTabs();
+    saveSession();
+  }
+
+  function closeTab(tab, { force = false } = {}) {
+    if (tab.locked && !force) {
+      toast('這個分頁已鎖定', `「${tabTitle(tab)}」不會被關閉。要關閉請先在分頁上按右鍵解除鎖定。`, [
+        { label: '解除鎖定', run: () => toggleLock(tab) },
+        { label: '關閉' },
+      ]);
+      return;
+    }
     for (const p of panesIn(tab)) disposePane(p);
     const i = tabs.indexOf(tab);
     tabs.splice(i, 1);
@@ -779,7 +841,9 @@
     pane.alive = false;
     // `exit` closes the pane, as in Windows Terminal; a shell that ends right
     // away keeps its pane open so what it printed can be read.
-    if (Date.now() - pane.started > 2000) closePane(pane);
+    // A locked tab stays: its last shell shows that it ended instead.
+    const lockedLast = pane.tab.locked && panesIn(pane.tab).length === 1;
+    if (Date.now() - pane.started > 2000 && !lockedLast) closePane(pane);
     else showEnded(pane);
   });
   listen('open-dir', (e) => newTab({ cwd: e.payload || null }));
@@ -891,8 +955,11 @@
       { label: '向右分割', run: () => { showTab(tab); split('row'); } },
       { label: '向下分割', run: () => { showTab(tab); split('col'); } },
       '-',
-      { label: '關閉其他分頁', disabled: tabs.length < 2, run: () => tabs.filter((t) => t !== tab).forEach(closeTab) },
-      { label: '關閉分頁', key: 'Ctrl+Shift+W', run: () => closeTab(tab) },
+      { label: '重新命名分頁…', key: '按兩下', run: () => renameTab(tab) },
+      { label: tab.locked ? '解除鎖定分頁' : '鎖定分頁', run: () => toggleLock(tab) },
+      '-',
+      { label: '關閉其他分頁', disabled: !tabs.some((t) => t !== tab && !t.locked), run: () => tabs.filter((t) => t !== tab && !t.locked).forEach((t) => closeTab(t)) },
+      { label: '關閉分頁', key: 'Ctrl+Shift+W', disabled: tab.locked, run: () => closeTab(tab) },
     ]);
   }
 
@@ -1583,7 +1650,10 @@
     const list = tabs.filter((t) => t.root.firstElementChild);
     return {
       active: Math.max(0, list.indexOf(active)),
-      tabs: list.map((t) => ({ focus: Math.max(0, panesIn(t).indexOf(t.focus)), root: snapNode(t.root.firstElementChild) })),
+      tabs: list.map((t) => ({
+        focus: Math.max(0, panesIn(t).indexOf(t.focus)), root: snapNode(t.root.firstElementChild),
+        ...(t.name ? { name: t.name } : {}), ...(t.locked ? { locked: true } : {}),
+      })),
     };
   }
   function buildNode(tab, node, made) {
@@ -1607,7 +1677,7 @@
   function openLayout(layout, { run = true } = {}) {
     const opened = [];
     for (const t of layout?.tabs || []) {
-      const tab = { id: ++seq, root: h('div', 'tabroot'), focus: null, title: '' };
+      const tab = { id: ++seq, root: h('div', 'tabroot'), focus: null, title: '', name: String(t.name || ''), locked: !!t.locked };
       panesEl.appendChild(tab.root);
       tabs.push(tab);
       const made = [];
