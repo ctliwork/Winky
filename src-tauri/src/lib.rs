@@ -1,6 +1,7 @@
 mod files;
 mod pty;
 mod shell;
+mod wallpaper;
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -157,6 +158,18 @@ fn set_backdrop(window: tauri::WebviewWindow, kind: String) -> Result<(), String
     window.set_effects(effect.map(|e| EffectsBuilder::new().effect(e).build())).map_err(|e| e.to_string())
 }
 
+/// The current desktop wallpaper (see wallpaper.rs): which file, then its bytes.
+#[tauri::command]
+async fn wallpaper_info() -> Result<wallpaper::Info, String> {
+    tauri::async_runtime::spawn_blocking(wallpaper::info).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_wallpaper() -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(wallpaper::read).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 // ---------- file sidebar (see files.rs) ----------
 
 #[tauri::command]
@@ -297,7 +310,7 @@ pub fn run() {
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
             take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
-            set_backdrop, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
+            set_backdrop, wallpaper_info, read_wallpaper, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winky");

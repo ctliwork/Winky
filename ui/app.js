@@ -27,7 +27,7 @@
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
     navOpen: ['::pc'], // folders expanded in the navigation pane
-    backdrop: 'none', bgOpacity: 75, // Mica / Acrylic behind a see-through background (%)
+    backdrop: 'none', bgOpacity: 75, // what shows through a see-through window: desktop, Mica, Acrylic or the wallpaper (%)
     restoreSession: true, // reopen last time's tabs and splits
     layouts: [], // saved layouts: [{ name, tabs: [...] }] (see layouts below)
   };
@@ -76,9 +76,11 @@
       brightBlack: '#4C566A', brightRed: '#BF616A', brightGreen: '#A3BE8C', brightYellow: '#EBCB8B', brightBlue: '#81A1C1', brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4' },
   };
   const scheme = () => SCHEMES[settings.scheme] || SCHEMES.campbell;
-  // With Mica or Acrylic on, the backdrop shows through: the pane paints the
-  // scheme's background with some alpha and the terminal draws none of its own.
-  const glass = () => settings.backdrop === 'mica' || settings.backdrop === 'acrylic';
+  // With a see-through window (the desktop, Mica, Acrylic or the wallpaper
+  // behind), the pane paints the scheme's background with some alpha and the
+  // terminal draws none of its own.
+  const BACKDROPS = ['clear', 'mica', 'acrylic', 'wallpaper'];
+  const glass = () => BACKDROPS.includes(settings.backdrop);
   const xtTheme = () => { const { name, light, ...t } = scheme(); return glass() ? { ...t, background: '#00000000' } : t; };
   function withAlpha(hex, a) {
     const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || '');
@@ -1459,16 +1461,54 @@
 
   // ---------- settings ----------
   let backdropShown = 'none'; // what the window has now (the window starts with none)
+
+  // The desktop wallpaper as the window's background (settings → 外觀).
+  // Read again when it changes (checked when the window gets the focus).
+  let wallKey = '';
+  let wallUrl = '';
+  let wallLoading = null;
+  function loadWallpaper() {
+    if (wallLoading) return wallLoading;
+    wallLoading = (async () => {
+      try {
+        const info = await invoke('wallpaper_info');
+        const key = `${info.path}|${info.modified}`;
+        if (key === wallKey) return;
+        const data = await invoke('read_wallpaper');
+        const bytes = new Uint8Array(data instanceof ArrayBuffer ? data : Array.isArray(data) ? data : data.buffer || []);
+        const sig = (b) => bytes.length > b.length && b.every((v, i) => bytes[i] === v);
+        const type = sig([0x89, 0x50, 0x4e, 0x47]) ? 'image/png' : sig([0x42, 0x4d]) ? 'image/bmp' : sig([0x52, 0x49, 0x46, 0x46]) ? 'image/webp' : 'image/jpeg';
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        if (wallUrl) URL.revokeObjectURL(wallUrl);
+        wallUrl = url;
+        wallKey = key;
+        document.documentElement.style.setProperty('--wall', `url("${url}")`);
+      } catch (err) {
+        if (wallKey !== 'error') toast('無法使用目前桌布', String(err));
+        wallKey = 'error';
+      } finally {
+        wallLoading = null;
+      }
+    })();
+    return wallLoading;
+  }
   function applySettings() {
     const root = document.documentElement;
     const s = scheme();
     root.classList.toggle('light', !!s.light);
     root.classList.toggle('glass', glass());
-    root.style.setProperty('--bg', glass() ? withAlpha(s.background, Math.max(0, Math.min(100, Number(settings.bgOpacity) || 0)) / 100) : s.background);
-    if (backdropShown !== settings.backdrop && T) {
-      backdropShown = settings.backdrop;
-      invoke('set_backdrop', { kind: glass() ? settings.backdrop : 'none' }).catch((err) => toast('無法套用背景效果', String(err)));
+    root.classList.toggle('wall', settings.backdrop === 'wallpaper');
+    const op = Math.max(0, Math.min(100, Number(settings.bgOpacity) || 0)) / 100;
+    root.style.setProperty('--bg', glass() ? withAlpha(s.background, op) : s.background);
+    // The toolbar and sidebar follow the same opacity, a little less see-through.
+    if (glass()) root.style.setProperty('--chrome', withAlpha(s.light ? '#f3f3f3' : '#1b1b1f', Math.min(1, 0.15 + op * 0.9)));
+    else root.style.removeProperty('--chrome');
+    const effect = settings.backdrop === 'mica' || settings.backdrop === 'acrylic' ? settings.backdrop : 'none';
+    if (backdropShown !== effect && T) {
+      backdropShown = effect;
+      invoke('set_backdrop', { kind: effect }).catch((err) => toast('無法套用背景效果', String(err)));
     }
+    if (settings.backdrop === 'wallpaper') loadWallpaper();
     root.style.setProperty('--fg', s.foreground);
     root.style.setProperty('--ui-scale', String((Number(settings.uiScale) || 100) / 100));
     root.style.setProperty('--side-w', `${settings.sideWidth}px`);
@@ -1795,6 +1835,7 @@
     saveSession();
   });
   window.addEventListener('focus', () => {
+    if (settings.backdrop === 'wallpaper') loadWallpaper();
     const p = focusPane();
     if (p && (p.ai === 'attention' || p.ai === 'done')) setAi(p, 'idle'); if ($('#settings').hidden && !document.activeElement?.closest?.('#sidebar, #searchbar')) focusTerm(); });
 
@@ -1846,6 +1887,19 @@
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
           case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;
+          case 'wallpaper_info': return { path: '/mock/wallpaper.png', modified: 1 };
+          case 'read_wallpaper': {
+            const c = document.createElement('canvas');
+            c.width = 1600; c.height = 900;
+            const g = c.getContext('2d');
+            const gr = g.createLinearGradient(0, 0, 1600, 900);
+            gr.addColorStop(0, '#0f4c75'); gr.addColorStop(0.5, '#3282b8'); gr.addColorStop(1, '#bb86fc');
+            g.fillStyle = gr; g.fillRect(0, 0, 1600, 900);
+            g.fillStyle = 'rgba(255,255,255,.25)';
+            for (let i = 0; i < 40; i++) { g.beginPath(); g.arc((i * 397) % 1600, (i * 211) % 900, 20 + (i % 7) * 12, 0, 7); g.fill(); }
+            const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+            return await blob.arrayBuffer();
+          }
           case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
           case 'list_dir':
             if (a.path !== '/' && !a.path.startsWith('/home')) throw new Error('找不到資料夾');

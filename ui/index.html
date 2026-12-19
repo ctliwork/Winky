@@ -125,14 +125,16 @@
           <label class="row">視窗背景效果
             <select id="s-backdrop">
               <option value="none">無（不透明）</option>
-              <option value="mica">雲母 Mica（Windows 11）</option>
+              <option value="clear">透明（直接透出桌面）</option>
               <option value="acrylic">壓克力 Acrylic（模糊透出桌面）</option>
+              <option value="mica">雲母 Mica（Windows 11）</option>
+              <option value="wallpaper">目前桌布</option>
             </select>
           </label>
-          <label class="row">終端機背景不透明度 <output for="s-bgOpacity"></output>
+          <label class="row">視窗不透明度 <output for="s-bgOpacity"></output>
             <input type="range" id="s-bgOpacity" min="0" max="100" step="5">
           </label>
-          <p class="muted">開啟背景效果後，終端機背景會依上面的不透明度透出雲母或壓克力效果。雲母需要 Windows 11；壓克力在部分 Windows 10 電腦上拖曳視窗時可能較不順。</p>
+          <p class="muted">選了背景效果後，終端機、工具列與側欄會依上面的不透明度透出桌面、壓克力、雲母或桌布；數字越小越透明。「目前桌布」使用 Windows 現在的桌布，換桌布後切回 Winky 就會更新。雲母需要 Windows 11；壓克力在部分 Windows 10 電腦上拖曳視窗時可能較不順。</p>
         </section>
         <section data-page="shell">
           <label class="row">預設 Shell

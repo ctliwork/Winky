@@ -250,11 +250,11 @@ code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4p
 }
 .xterm .cmd-fix:hover { background: #f85149; color: #fff; }
 
-/* Mica / Acrylic (settings → 外觀): the window shows the backdrop through a
-   tinted chrome and terminal background (--bg gets its alpha in app.js). */
-:root.glass { --chrome: rgba(27, 27, 31, 0.55); }
-:root.glass.light { --chrome: rgba(243, 243, 243, 0.6); }
+/* Transparent / Mica / Acrylic / wallpaper (settings → 外觀): what is behind
+   shows through the chrome and the terminal background; app.js gives --bg and
+   --chrome their alpha. */
 :root.glass body, :root.glass main { background: transparent; }
+:root.glass.wall body { background: #000 var(--wall, none) center / cover no-repeat; }
 
 /* Settings → 配置 */
 .layout-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
