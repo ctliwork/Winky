@@ -258,7 +258,8 @@
     xt.onBinary((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
     // Sizes from before the shell has started are sent once it has (see pty_open below).
     xt.onResize(({ cols, rows }) => { pane.lastResize = Date.now(); if (pane.alive && !pane.opening) invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}); });
-    xt.onSelectionChange(() => { if (settings.copyOnSelect && xt.hasSelection()) copyText(xt.getSelection()); });
+    // "Copy on select" copies what the mouse selected once the button is up
+    // (see attachMouse): not every step of a drag, nor a search match.
     xt.textarea?.addEventListener('focus', () => setFocus(pane));
     attachMouse(pane);
     new ResizeObserver(() => fitPane(pane)).observe(pane.host);
@@ -872,8 +873,22 @@
       ev.stopPropagation();
       setFocus(pane);
       if (settings.rightClick === 'menu' || ev.shiftKey) { paneMenu(ev, pane); return; }
-      if (pane.xt.hasSelection()) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); }
-      else pasteInto(pane);
+      // With copy on select the selection is on the clipboard already: a
+      // right-click pastes (as in PuTTY). Otherwise it copies a selection.
+      if (pane.xt.hasSelection() && !settings.copyOnSelect) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); return; }
+      pane.xt.clearSelection();
+      pasteInto(pane);
+    }, true);
+    // Copy on select: once the left button is up after selecting with it.
+    pane.host.addEventListener('mousedown', (ev) => {
+      if (ev.button !== 0 || !settings.copyOnSelect) return;
+      const up = (e) => {
+        window.removeEventListener('mouseup', up, true);
+        if (e.button !== 0) return;
+        // after xterm has finished the selection (a double or triple click too)
+        setTimeout(() => { if (pane.xt?.hasSelection()) copyText(pane.xt.getSelection()); }, 0);
+      };
+      window.addEventListener('mouseup', up, true);
     }, true);
     // Winky handles the right button itself: don't also report it to the app.
     // Under ConPTY the shell's console can ask for mouse input, and it pastes
