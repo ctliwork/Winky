@@ -24,7 +24,7 @@
     profile: '', defaultDir: '', newTabFollow: true, scrollback: 10000, // defaultDir: '' = home
     cmdNotify: true, cmdNotifySec: 10, // tell me when a long command ends
     aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
-    copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
+    rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
     navOpen: ['::pc'], // folders expanded in the navigation pane
     backdrop: 'none', bgOpacity: 75, // what shows through a see-through window: desktop, Mica, Acrylic or the wallpaper (%)
@@ -35,6 +35,10 @@
   const KEY = 'rterm.settings.v1';
   let settings = { ...DEFAULTS };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+  if ('copyOnSelect' in settings) { // removed: copying works as in Windows Terminal
+    delete settings.copyOnSelect;
+    try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
+  }
   // Before 0.1.12 the start folder and the new-tab folder were two settings.
   if ('newTabDir' in settings || 'startDir' in settings) {
     const old = settings;
@@ -113,6 +117,8 @@
       drawBoldTextInBrightColors: true,
       minimumContrastRatio: 1,
       rightClickSelectsWord: false,
+      // What a double click stops at: Windows Terminal's word delimiters.
+      wordSeparator: ' /\\()"\'-.,:;<>~!@#$%^&*|+=[]{}?\u2502',
     };
   }
 
@@ -243,6 +249,18 @@
     xt.onBell(() => { if (!paneSeen(pane)) attention(pane, '終端機響鈴'); });
     // Command blocks: the shell marks its prompt and each command's end (see blocks below).
     xt.parser.registerOscHandler(133, (d) => { shellMark(pane, d); return true; });
+    // OSC 52: an app copies to the clipboard (Claude Code, vim, tmux, ssh do,
+    // e.g. after selecting with the mouse). Writing only: reading it ("?") is
+    // refused, as Windows Terminal does.
+    xt.parser.registerOscHandler(52, (d) => {
+      const data = d.slice(d.indexOf(';') + 1);
+      if (!data || data === '?') return true;
+      try {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        copyText(new TextDecoder().decode(bytes));
+      } catch {}
+      return true;
+    });
     xt.parser.registerOscHandler(7, (d) => {
       try {
         const u = new URL(d);
@@ -855,8 +873,18 @@
   listen('open-dir', (e) => newTab({ cwd: e.payload || null }));
 
   // ---------- clipboard and mouse ----------
+  // The system clipboard through the app (see lib.rs); the page's own API
+  // only in the browser preview, or if that fails.
   function copyText(text) {
-    if (text) navigator.clipboard?.writeText(text).catch(() => {});
+    if (!text) return;
+    const web = () => navigator.clipboard?.writeText(text).catch(() => {});
+    if (T) invoke('clipboard_write', { text }).catch(web);
+    else web();
+  }
+  async function readClipboard() {
+    const web = () => navigator.clipboard?.readText().catch(() => '') || '';
+    if (!T) return web();
+    try { return await invoke('clipboard_read'); } catch { return web(); }
   }
   let lastPaste = 0;
   async function pasteInto(pane = focusPane()) {
@@ -864,11 +892,36 @@
     const now = Date.now();
     if (now - lastPaste < 300) return; // one click, one paste
     lastPaste = now;
-    const text = await navigator.clipboard?.readText().catch(() => '');
+    const text = await readClipboard();
     if (text) { pane.xt.focus(); pane.xt.paste(text); }
   }
   function sendText(pane, text) {
     if (pane?.alive) invoke('pty_write', { id: pane.id, data: text }).catch(() => {});
+  }
+
+  // The buffer cell under the mouse: { x, y } (0-based, y in the whole buffer).
+  function cellAt(pane, ev) {
+    const screen = pane.host.querySelector('.xterm-screen');
+    if (!screen) return null;
+    const r = screen.getBoundingClientRect();
+    const x = Math.floor((ev.clientX - r.left) / (r.width / pane.xt.cols));
+    const y = Math.floor((ev.clientY - r.top) / (r.height / pane.xt.rows));
+    if (x < 0 || y < 0 || x >= pane.xt.cols || y >= pane.xt.rows) return null;
+    return { x, y: y + pane.xt.buffer.active.viewportY };
+  }
+  function selectWord(pane, { x, y }) {
+    const line = pane.xt.buffer.active.getLine(y);
+    if (!line) return;
+    const sep = pane.xt.options.wordSeparator || ' ';
+    const charAt = (i) => line.getCell(i)?.getChars() || ' ';
+    const isSep = (i) => sep.includes(charAt(i));
+    if (line.getCell(x)?.getWidth() === 0 && x > 0) x--; // the right half of a wide character
+    if (isSep(x)) return; // xterm's own choice (a delimiter, or a run of spaces)
+    let a = x;
+    let b = x;
+    while (a > 0 && (line.getCell(a - 1)?.getWidth() === 0 || !isSep(a - 1))) a--;
+    while (b + 1 < line.length && (line.getCell(b + 1)?.getWidth() === 0 || !isSep(b + 1))) b++;
+    pane.xt.select(a, y, b - a + 1);
   }
 
   function attachMouse(pane) {
@@ -878,22 +931,19 @@
       ev.stopPropagation();
       setFocus(pane);
       if (settings.rightClick === 'menu' || ev.shiftKey) { paneMenu(ev, pane); return; }
-      // With copy on select the selection is on the clipboard already: a
-      // right-click pastes (as in PuTTY). Otherwise it copies a selection.
-      if (pane.xt.hasSelection() && !settings.copyOnSelect) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); return; }
-      pane.xt.clearSelection();
-      pasteInto(pane);
+      if (pane.xt.hasSelection()) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); }
+      else pasteInto(pane);
     }, true);
-    // Copy on select: once the left button is up after selecting with it.
+    // A double click selects a word as Windows Terminal does (its word
+    // delimiters), also on a path xterm has made a link of: xterm would
+    // select the whole link.
     pane.host.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0 || !settings.copyOnSelect) return;
-      const up = (e) => {
-        window.removeEventListener('mouseup', up, true);
-        if (e.button !== 0) return;
-        // after xterm has finished the selection (a double or triple click too)
-        setTimeout(() => { if (pane.xt?.hasSelection()) copyText(pane.xt.getSelection()); }, 0);
-      };
-      window.addEventListener('mouseup', up, true);
+      const seq = pane.clicks = (pane.clicks || 0) + 1;
+      if (ev.button !== 0 || ev.detail !== 2 || ev.shiftKey || ev.altKey) return;
+      if (pane.xt.modes?.mouseTrackingMode && pane.xt.modes.mouseTrackingMode !== 'none') return; // the app's own
+      const at = cellAt(pane, ev);
+      // after xterm's own, unless a third click (a line) came first
+      if (at) setTimeout(() => { if (pane.clicks === seq) selectWord(pane, at); }, 0);
     }, true);
     // Winky handles the right button itself: don't also report it to the app.
     // Under ConPTY the shell's console can ask for mouse input, and it pastes
@@ -1284,8 +1334,16 @@
       const xt = focusPane()?.xt;
       if (xt?.hasSelection()) { copyText(xt.getSelection()); xt.clearSelection(); }
     }
-    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'v') pasteInto();
-    // Ctrl+V: the browser's own paste event reaches xterm's text box.
+    // Ctrl+V and Ctrl+Shift+V paste (Windows Terminal's keys); the shell never
+    // gets a ^V, which Claude Code would read as "paste a picture" (it is Alt+V there).
+    else if (ctrl && !ev.altKey && k === 'v') pasteInto();
+    // Ctrl+Insert copies, Shift+Insert pastes (as in Windows Terminal).
+    else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key === 'Insert' && focusPane()?.xt.hasSelection()) {
+      const xt = focusPane().xt;
+      copyText(xt.getSelection());
+      xt.clearSelection();
+    }
+    else if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key === 'Insert') pasteInto();
     else done = false;
     if (done) { ev.preventDefault(); ev.stopPropagation(); }
   }, true);

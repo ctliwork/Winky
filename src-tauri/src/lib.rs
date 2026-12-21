@@ -170,6 +170,33 @@ async fn read_wallpaper() -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+// ---------- clipboard ----------
+// The system clipboard, read and written natively: the page's own clipboard
+// API drops writes that don't follow a click or key (a terminal app's OSC 52).
+
+#[tauri::command]
+async fn clipboard_write(text: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Err("unsupported".into())
+    }
+}
+
+#[tauri::command]
+async fn clipboard_read() -> Result<String, String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    Err("unsupported".into())
+}
+
 // ---------- Markdown preview ----------
 
 /// Files the preview may read: Markdown and plain text, and the pictures a
@@ -349,7 +376,7 @@ pub fn run() {
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
             take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
-            set_backdrop, wallpaper_info, read_wallpaper, read_file, file_mtime, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
+            set_backdrop, wallpaper_info, read_wallpaper, read_file, file_mtime, clipboard_write, clipboard_read, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winky");

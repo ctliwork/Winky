@@ -37,7 +37,7 @@
 - **分割窗格**：Alt+Shift+＋ 向右、Alt+Shift+－ 向下、Alt+方向鍵切換、拖曳分隔線調整
 - **Shell**：自動偵測 PowerShell 7、Windows PowerShell、命令提示字元、WSL、Git Bash
 - **搜尋**（Ctrl+Shift+F）：大小寫、全字、規則運算式，標出所有結果
-- **拷貝貼上**同 Windows Terminal：Ctrl+C 有選取時拷貝、Ctrl+V 貼上、右鍵拷貝／貼上（可改成右鍵選單）、可設定選取即拷貝
+- **拷貝貼上**同 Windows Terminal：選取後 Ctrl+C（或 Ctrl+Shift+C、Ctrl+Insert、右鍵）拷貝；Ctrl+V（或 Ctrl+Shift+V、Shift+Insert、沒有選取時右鍵）貼上；按兩下選字、按三下選整行；Claude Code 等程式在裡面拷貝的文字（OSC 52）也會進剪貼簿
 - 網址可直接點開、Unicode 11 寬字元（中文、emoji 對齊）、GPU（WebGL）繪製、捲動緩衝可調
 - **字型設定**（Ctrl+,）：從系統已安裝的等寬字型挑選（也可列出全部字型）、自訂字型清單、中文字型、字體大小、行高、字距、字重、粗體字重、介面大小，即時預覽
 - 配色：Campbell、Campbell PowerShell、One Half Dark／Light、Solarized Dark／Light、Tango Dark、Dracula、Nord
