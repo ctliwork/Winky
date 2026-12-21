@@ -1053,7 +1053,20 @@
   $('#new-tab').addEventListener('click', () => newTab());
   $('#new-ai').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, assistantMenuItems()); });
   $('#new-tab-menu').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); profileMenu(r.left, r.bottom + 4); });
-  $('#tabbar').addEventListener('dblclick', (ev) => { if (ev.target.id === 'tabbar' || ev.target.id === 'tabs' || ev.target.classList.contains('spacer')) newTab(); });
+  // The window has no title bar: the caption buttons are the page's, and the
+  // tab bar's empty space (data-tauri-drag-region) moves it, a double click
+  // there maximizes, as in Windows Terminal.
+  if (appWindow) {
+    const syncMax = () => appWindow.isMaximized().then((m) => {
+      document.documentElement.classList.toggle('maximized', m);
+      $('#win-max').title = m ? '還原' : '最大化';
+    }).catch(() => {});
+    $('#win-min').addEventListener('click', () => appWindow.minimize().catch(() => {}));
+    $('#win-max').addEventListener('click', () => appWindow.toggleMaximize().catch(() => {}));
+    $('#win-close').addEventListener('click', () => appWindow.close().catch(() => {}));
+    appWindow.onResized?.(syncMax);
+    syncMax();
+  } else $('#winctl').hidden = true;
   $('#open-settings').addEventListener('click', () => openSettings());
   $('#toggle-side').addEventListener('click', () => toggleSidebar());
 

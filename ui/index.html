@@ -18,8 +18,8 @@
 <body>
   <div id="app">
     <aside id="sidebar">
-      <div class="side-head">
-        <span class="side-title">檔案</span>
+      <div class="side-head" data-tauri-drag-region>
+        <span class="side-title" data-tauri-drag-region>檔案</span>
         <button class="icon" id="side-follow" title="跟隨目前終端機的資料夾">⇆</button>
         <button class="icon" id="side-hidden" title="顯示隱藏的項目">◐</button>
         <button class="icon" id="side-refresh" title="重新整理">⟳</button>
@@ -28,14 +28,19 @@
     </aside>
     <div id="side-resizer" title="拖曳調整寬度"></div>
     <main>
-      <div id="tabbar">
+      <div id="tabbar" data-tauri-drag-region>
         <button class="icon" id="toggle-side" title="檔案總覽（Ctrl+Shift+E）">☰</button>
-        <div id="tabs" role="tablist"></div>
+        <div id="tabs" role="tablist" data-tauri-drag-region></div>
         <button class="icon" id="new-tab" title="新分頁（Ctrl+Shift+T）">＋</button>
         <button class="icon" id="new-tab-menu" title="選擇 Shell">⌄</button>
         <button class="icon ai" id="new-ai" title="開啟 Claude Code／Codex（Ctrl+Shift+A）">✳</button>
-        <div class="spacer"></div>
+        <div class="spacer" data-tauri-drag-region></div>
         <button class="icon" id="open-settings" title="設定（Ctrl+,）">⚙</button>
+        <div id="winctl">
+          <button id="win-min" title="最小化" aria-label="最小化"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></button>
+          <button id="win-max" title="最大化" aria-label="最大化"><svg viewBox="0 0 10 10"><rect class="max" x="0.5" y="0.5" width="9" height="9"/><path class="restore" d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z"/></svg></button>
+          <button id="win-close" title="關閉" aria-label="關閉"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.5.5l-9 9"/></svg></button>
+        </div>
       </div>
       <div id="work">
         <div id="panes"></div>

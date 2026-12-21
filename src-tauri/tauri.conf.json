@@ -19,7 +19,9 @@
         "minHeight": 240,
         "center": true,
         "dragDropEnabled": true,
-        "transparent": true
+        "transparent": true,
+        "decorations": false,
+        "shadow": true
       }
     ],
     "security": {

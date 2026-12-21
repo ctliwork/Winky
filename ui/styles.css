@@ -295,3 +295,20 @@ code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4p
 .md-body li.task { list-style: none; margin-left: -1.4em; }
 .md-body li input[type=checkbox] { margin: 0 0.45em 0 0; vertical-align: middle; }
 .md-body .md-err { color: var(--muted); }
+
+/* No Windows title bar: the tabs sit at the top, and the tab bar's empty
+   space moves the window; Windows Terminal's caption buttons at its right. */
+#winctl { display: flex; align-self: stretch; margin: -4px -6px 0 4px; }
+#winctl[hidden] { display: none; }
+#winctl button {
+  width: 46px; border: none; background: transparent; color: var(--fg); padding: 0; cursor: default;
+  display: flex; align-items: center; justify-content: center;
+}
+#winctl svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
+#winctl button:hover { background: var(--hover); }
+#winctl button:active { background: var(--active); }
+#winctl #win-close:hover { background: #c42b1c; color: #fff; }
+#winctl #win-close:active { background: #b22a1b; color: #fff; }
+#win-max .restore { display: none; }
+:root.maximized #win-max .max { display: none; }
+:root.maximized #win-max .restore { display: inline; }
