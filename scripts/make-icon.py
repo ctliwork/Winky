@@ -5,8 +5,8 @@
 #   python3 scripts/make-icon.py small.png --small   (taskbar sizes, see below)
 #   python3 scripts/make-icon.py --ico src-tauri/icons app-icon.png small.png
 #
-# Winky: a cyan-to-violet tile filling the icon, and the terminal prompt ">_"
-# as a winking face in a glowing cyan-to-violet neon gradient.
+# Winky: a white tile filling the icon, and the terminal prompt ">_" as a
+# winking face in a cyan-to-violet gradient.
 import sys
 # --small: the taskbar and title-bar sizes (16-48 px): a bigger, bolder face
 # with no glow, which would only blur at that size.
@@ -27,9 +27,10 @@ S = 4  # supersampling
 W = 1024 * S
 U = lambda v: int(v * S)
 
-TILE_C0 = (34, 211, 238)  # cyan, top left
-TILE_C1 = (124, 58, 237)  # violet, bottom right
-FACE = (255, 255, 255)
+# The face: cyan, then mostly blue, with violet only at the bottom right.
+FACE_STOPS = [(0.0, (34, 211, 238)), (0.35, (14, 165, 233)), (0.78, (59, 110, 246)), (1.0, (124, 58, 237))]
+TILE_C0 = (255, 255, 255)  # white, a touch cooler toward the bottom right
+TILE_C1 = (232, 234, 246)
 TILE = (24, 24, 1000, 1000)
 RADIUS = 220
 # The face is drawn in its original 1024 grid and scaled up by K around its
@@ -53,6 +54,21 @@ def diagonal(c0, c1):
     return small.resize((W, W), Image.BICUBIC).convert('RGBA')
 
 
+def stops_at(t):
+    for (t0, c0), (t1, c1) in zip(FACE_STOPS, FACE_STOPS[1:]):
+        if t <= t1:
+            return lerp(c0, c1, (t - t0) / (t1 - t0))
+    return FACE_STOPS[-1][1]
+
+
+def diagonal_stops(w, h):
+    small = Image.new('RGB', (64, 64))
+    for y in range(64):
+        for x in range(64):
+            small.putpixel((x, y), stops_at((x + y) / 126))
+    return small.resize((w, h), Image.BICUBIC).convert('RGBA')
+
+
 def tile_mask():
     m = Image.new('L', (W, W), 0)
     ImageDraw.Draw(m).rounded_rectangle([U(v) for v in TILE], U(RADIUS), fill=255)
@@ -62,8 +78,8 @@ def tile_mask():
 img = Image.new('RGBA', (W, W), (0, 0, 0, 0))
 mask = tile_mask()
 
-# The tile: a cyan-to-violet gradient filling the icon, as taskbar icons do,
-# with a soft sheen across its top.
+# The tile: white, filling the icon as taskbar icons do, with a soft sheen
+# across its top.
 tile = diagonal(TILE_C0, TILE_C1)
 tile.putalpha(mask)
 img.alpha_composite(tile)
@@ -126,11 +142,15 @@ stroke(MOUTH[os.environ.get('MOUTH', 'b')], 74)  # MOUTH=a|b|c|old to compare
 box = glyph.getbbox()
 glyph = ImageChops.offset(glyph, W // 2 - (box[0] + box[2]) // 2, W // 2 - (box[1] + box[3]) // 2)
 
-# The face in white, over a soft shadow so it lifts off the gradient.
-shadow = Image.new('RGBA', (W, W), (40, 10, 90, 0))
-shadow.putalpha(glyph.filter(ImageFilter.GaussianBlur(U(6 if SMALL else 18))).point(lambda a: int(a * (0.35 if SMALL else 0.45))))
+# The face in the cyan-to-violet gradient, over a faint shadow.
+shadow = Image.new('RGBA', (W, W), (60, 30, 140, 0))
+shadow.putalpha(glyph.filter(ImageFilter.GaussianBlur(U(6 if SMALL else 18))).point(lambda a: int(a * (0.12 if SMALL else 0.22))))
 img.alpha_composite(shadow, (0, U(4 if SMALL else 12)))
-face = Image.new('RGBA', (W, W), FACE)
+# The gradient spans the face itself, from cyan at its top left to a touch of
+# violet at its bottom right.
+fb = glyph.getbbox()
+face = Image.new('RGBA', (W, W), FACE_STOPS[-1][1] + (255,))
+face.paste(diagonal_stops(fb[2] - fb[0], fb[3] - fb[1]), fb[:2])
 face.putalpha(glyph)
 img.alpha_composite(face)
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
