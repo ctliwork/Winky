@@ -33,7 +33,7 @@
   - 狀態指示：分頁上藍色轉動＝工作中、綠色＝已完成、橘色＝需要你回應；不在畫面上時跳出 Windows 通知並讓工作列按鈕閃爍。也接收 Claude Code／Codex 送出的終端機通知（OSC 9、OSC 777）與響鈴
   - 送內容給 AI：把檔案從左側拖到助理窗格會變成 `@路徑`；檔案總覽右鍵「加入 Claude Code 對話」；在終端機選取錯誤訊息後 Shift+右鍵「交給 Claude Code 修正」（沒有開著的助理時會自動開一個，等它啟動完再貼上）
   - Shift+Enter 換行不送出：Claude Code、Codex 的輸入框，以及 PowerShell（多行指令）
-- **分頁**：Ctrl+Shift+T 新分頁、▾ 選 Shell、拖曳排序、中鍵關閉、右鍵複製分頁；按兩下重新命名（留空＝自動標題）；右鍵「鎖定分頁」後不會被關閉（名稱與鎖定會隨工作階段與配置保存）；沒有 Windows 標題列，分頁直接在視窗最上方（同 Windows Terminal）：拖曳分頁列空白處移動視窗、按兩下最大化
+- **分頁**：Ctrl+Shift+T 新分頁、Shift+←／→ 切換左右分頁、▾ 選 Shell、拖曳排序、中鍵關閉、右鍵複製分頁；按兩下重新命名（留空＝自動標題）；右鍵「鎖定分頁」後不會被關閉（名稱與鎖定會隨工作階段與配置保存）；沒有 Windows 標題列，分頁直接在視窗最上方（同 Windows Terminal）：拖曳分頁列空白處移動視窗、按兩下最大化
 - **分割窗格**：Alt+Shift+＋ 向右、Alt+Shift+－ 向下、Alt+方向鍵切換、拖曳分隔線調整
 - **Shell**：自動偵測 PowerShell 7、Windows PowerShell、命令提示字元、WSL、Git Bash
 - **搜尋**（Ctrl+Shift+F）：大小寫、全字、規則運算式，標出所有結果
