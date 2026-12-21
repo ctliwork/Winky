@@ -29,6 +29,7 @@
     navOpen: ['::pc'], // folders expanded in the navigation pane
     backdrop: 'none', bgOpacity: 75, // what shows through a see-through window: desktop, Mica, Acrylic or the wallpaper (%)
     restoreSession: true, // reopen last time's tabs and splits
+    mdPreview: true, mdWidth: 560, // Markdown files open in the preview beside the terminals
     layouts: [], // saved layouts: [{ name, tabs: [...] }] (see layouts below)
   };
   const KEY = 'rterm.settings.v1';
@@ -217,6 +218,8 @@
     xt.loadAddon(pane.fit);
     xt.loadAddon(pane.search);
     xt.loadAddon(new window.WebLinksAddon.WebLinksAddon((ev, uri) => { ev.preventDefault?.(); invoke('open_path', { path: uri }).catch(() => {}); }));
+    xt.options.linkHandler = { activate: (ev, uri) => openTermLink(ev, uri, pane), allowNonHttpProtocols: true };
+    xt.registerLinkProvider(mdLinkProvider(pane));
     try { xt.loadAddon(new window.Unicode11Addon.Unicode11Addon()); xt.unicode.activeVersion = '11'; } catch {}
     pane.host.style.padding = hostPadding();
     xt.open(pane.host);
@@ -1047,6 +1050,198 @@
   $('#search-prev').addEventListener('click', () => find(false));
   $('#search-close').addEventListener('click', () => closeSearch());
 
+  // ---------- Markdown preview ----------
+  // A .md file opened from the sidebar, or Ctrl+clicked in a terminal, shows
+  // rendered beside the terminals. It follows edits to the file (an assistant
+  // writing it, say); its links to other .md files open in it too.
+  const MD_RE = /\.(md|markdown|mdx)$/i;
+  const isMd = (p) => MD_RE.test(String(p || '').replace(/[?#].*$/, ''));
+  const isAbs = (p) => /^[a-zA-Z]:[\\/]/.test(p) || /^[\\/]{2}/.test(p) || (!isWin && p.startsWith('/'));
+  // `rel` against the folder `base` (any separators), with . and .. resolved.
+  function resolvePath(base, rel) {
+    rel = String(rel).trim().replace(/^["'`(<]+|["'`)>,.;:]+$/g, '');
+    if (!isWin) rel = rel.replace(/^~(?=\/|$)/, '/home/' + (base.split('/')[2] || ''));
+    const full = isAbs(rel) ? rel : `${base || ''}${sep()}${rel}`;
+    const unc = /^[\\/]{2}/.test(full);
+    const parts = [];
+    for (const seg of full.split(/[\\/]+/)) {
+      if (seg === '.' || (seg === '' && parts.length)) continue;
+      if (seg === '..') { if (parts.length > 1) parts.pop(); continue; }
+      parts.push(seg);
+    }
+    const joined = parts.join(sep());
+    return unc ? sep() + sep() + joined : !isWin && full.startsWith('/') && !joined.startsWith('/') ? '/' + joined : joined;
+  }
+  const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, '') || sep();
+  // file:///C:/x%20y.md → C:\x y.md
+  function fileUriPath(uri) {
+    try {
+      const u = new URL(uri);
+      let p = decodeURIComponent(u.pathname);
+      if (isWin) {
+        p = p.replace(/^\/([a-zA-Z]:)/, '$1').replace(/\//g, '\\');
+        if (u.host) p = `\\\\${u.host}${p}`;
+      }
+      return p;
+    } catch { return ''; }
+  }
+
+  const mdEl = $('#mdview');
+  const mdBody = $('#md-body');
+  const md = { path: '', back: [], mtime: 0, timer: 0, urls: [] };
+  const toBytes = (d) => new Uint8Array(d instanceof ArrayBuffer ? d : Array.isArray(d) ? d : d?.buffer || []);
+  const slug = (t) => t.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
+
+  async function openMd(path, { push = true } = {}) {
+    if (!path) return;
+    if (push && md.path && md.path !== path) md.back.push({ path: md.path, top: mdBody.scrollTop });
+    md.path = path;
+    $('#md-back').disabled = !md.back.length;
+    $('#md-name').textContent = baseName(path);
+    $('#md-name').title = path;
+    mdEl.hidden = false;
+    $('#md-resizer').hidden = false;
+    await renderMd(false);
+    clearInterval(md.timer);
+    md.timer = setInterval(followMd, 1500);
+    for (const p of panes.values()) fitPane(p);
+  }
+  async function renderMd(keepScroll) {
+    const path = md.path;
+    const top = mdBody.scrollTop;
+    let text;
+    try {
+      md.mtime = (await invoke('file_mtime', { path })) || 0;
+      text = new TextDecoder().decode(toBytes(await invoke('read_file', { path })));
+    } catch (err) {
+      mdBody.textContent = '';
+      mdBody.appendChild(h('p', 'md-err', `無法開啟 ${path}：${err}`));
+      return;
+    }
+    if (path !== md.path) return;
+    const html = window.marked ? window.marked.parse(text.replace(/^\uFEFF/, ''), { gfm: true }) : '';
+    mdBody.innerHTML = window.DOMPurify ? window.DOMPurify.sanitize(html) : '';
+    if (!window.marked || !window.DOMPurify) mdBody.textContent = text;
+    for (const u of md.urls) URL.revokeObjectURL(u);
+    md.urls = [];
+    const used = new Map();
+    for (const el of $$('h1, h2, h3, h4, h5, h6', mdBody)) {
+      const base = slug(el.textContent) || 'section';
+      const n = used.get(base) || 0;
+      used.set(base, n + 1);
+      el.id = n ? `${base}-${n}` : base;
+    }
+    for (const li of $$('li', mdBody)) if (li.firstElementChild?.matches('input[type=checkbox]')) li.classList.add('task');
+    // Pictures beside the file are read through the app (a page can't load local files).
+    for (const img of $$('img', mdBody)) {
+      const src = img.getAttribute('src') || '';
+      if (/^(https?:|data:)/i.test(src)) continue;
+      const file = src.startsWith('file:') ? fileUriPath(src) : resolvePath(dirOf(path), decodeURIComponent(src.replace(/[?#].*$/, '')));
+      img.removeAttribute('src');
+      invoke('read_file', { path: file }).then((d) => {
+        const type = /\.svg$/i.test(file) ? 'image/svg+xml' : '';
+        const url = URL.createObjectURL(new Blob([toBytes(d)], type ? { type } : {}));
+        md.urls.push(url);
+        img.src = url;
+      }).catch(() => { img.replaceWith(h('span', 'md-err', `［圖片：${img.alt || src}］`)); });
+    }
+    mdBody.scrollTop = keepScroll ? top : 0;
+  }
+  async function followMd() {
+    if (mdEl.hidden || !md.path) return;
+    const t = await invoke('file_mtime', { path: md.path }).catch(() => 0);
+    if (t && t !== md.mtime) renderMd(true);
+  }
+  function closeMd() {
+    clearInterval(md.timer);
+    mdEl.hidden = true;
+    $('#md-resizer').hidden = true;
+    md.path = '';
+    md.back = [];
+    for (const p of panes.values()) fitPane(p);
+    focusTerm();
+  }
+  $('#md-close').addEventListener('click', closeMd);
+  $('#md-open').addEventListener('click', () => md.path && openFile(md.path));
+  $('#md-back').addEventListener('click', async () => {
+    const prev = md.back.pop();
+    if (!prev) return;
+    await openMd(prev.path, { push: false });
+    mdBody.scrollTop = prev.top;
+  });
+  mdBody.addEventListener('click', (ev) => {
+    const a = ev.target.closest('a[href]');
+    if (!a) return;
+    ev.preventDefault();
+    const href = a.getAttribute('href');
+    if (href.startsWith('#')) { document.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ block: 'start' }); return; }
+    if (/^(https?:|mailto:)/i.test(href)) { invoke('open_path', { path: href }).catch(() => {}); return; }
+    const [file, hash] = href.split('#');
+    const target = file.startsWith('file:') ? fileUriPath(file) : resolvePath(dirOf(md.path), decodeURIComponent(file));
+    if (isMd(target)) openMd(target).then(() => hash && document.getElementById(decodeURIComponent(hash))?.scrollIntoView());
+    else openFile(target);
+  });
+  // Drag the bar between the terminals and the preview.
+  $('#md-resizer').addEventListener('mousedown', (ev) => {
+    ev.preventDefault();
+    const right = $('#work').getBoundingClientRect().right;
+    const move = (e) => {
+      settings.mdWidth = Math.round(Math.max(240, Math.min(innerWidth * 0.8, right - e.clientX)));
+      document.documentElement.style.setProperty('--md-w', `${settings.mdWidth}px`);
+      for (const p of panes.values()) fitPane(p);
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); save(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+
+  // A file opened from the sidebar: Markdown in the preview, the rest in its app.
+  const openEntry = (path) => (settings.mdPreview && isMd(path) ? openMd(path) : openFile(path));
+
+  // Links in a terminal. OSC 8 links (Claude Code's): a web page opens on a
+  // click; a file needs Ctrl, as a plain click belongs to the app.
+  function openTermLink(ev, uri, pane) {
+    if (/^(https?:|mailto:)/i.test(uri)) { invoke('open_path', { path: uri }).catch(() => {}); return; }
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    const path = uri.startsWith('file:') ? fileUriPath(uri) : resolvePath(pane.cwd, uri);
+    if (path) openEntry(path.replace(/:\d+(:\d+)?$/, ''));
+  }
+  // Plain-text paths to .md files in the output: Ctrl+click previews them.
+  const MD_TEXT = /(?:[a-zA-Z]:)?[^\s"'`<>|()\[\]{}*?]*\.(?:md|markdown|mdx)(?::\d+)?(?![\w.])/gi;
+  function mdLinkProvider(pane) {
+    return {
+      provideLinks(y, done) {
+        const line = pane.xt.buffer.active.getLine(y - 1);
+        if (!line || !settings.mdPreview) return done(undefined);
+        // text and the cell each character starts in (wide characters take two)
+        let text = '';
+        const col = [];
+        for (let x = 0; x < line.length; x++) {
+          const cell = line.getCell(x);
+          if (!cell || cell.getWidth() === 0) continue;
+          const ch = cell.getChars() || ' ';
+          for (let i = 0; i < ch.length; i++) col.push(x);
+          text += ch;
+        }
+        const links = [];
+        for (const m of text.matchAll(MD_TEXT)) {
+          const start = col[m.index];
+          const end = col[m.index + m[0].length - 1];
+          links.push({
+            range: { start: { x: start + 1, y }, end: { x: end + 1, y } },
+            text: m[0],
+            decorations: { underline: true, pointerCursor: true },
+            activate: (ev, t) => {
+              if (!ev.ctrlKey && !ev.metaKey) return;
+              openMd(resolvePath(pane.cwd, t.replace(/:\d+$/, '')));
+            },
+          });
+        }
+        done(links.length ? links : undefined);
+      },
+    };
+  }
+
   // ---------- keyboard ----------
   document.addEventListener('keydown', (ev) => {
     const k = ev.key.toLowerCase();
@@ -1055,6 +1250,7 @@
     let done = true;
     if (ev.key === 'Escape' && !menuEl.hidden) hideMenu();
     else if (ev.key === 'Escape' && !$('#settings').hidden) closeSettings();
+    else if (ev.key === 'Escape' && !mdEl.hidden && ev.target.closest?.('#mdview')) closeMd();
     else if (!$('#settings').hidden) done = false;
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 't') newTab();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'w') closePane();
@@ -1331,7 +1527,7 @@
   navEl.addEventListener('dblclick', (ev) => {
     const row = ev.target.closest('.node');
     if (!row || virt(row.dataset.path) || ev.target.closest('.tw')) return;
-    row._entry.dir ? cdHere(row.dataset.path) : openFile(row.dataset.path); // shell places open in Explorer
+    row._entry.dir ? cdHere(row.dataset.path) : openEntry(row.dataset.path); // shell places open in Explorer
   });
   navEl.addEventListener('keydown', (ev) => {
     const rows = $$('.node', navEl);
@@ -1343,7 +1539,7 @@
     else if (ev.key === 'ArrowUp') selectRow(navEl, rows[Math.max(0, i - 1)]);
     else if (ev.key === 'ArrowRight' && dir && !nav.isOpen(path)) nav.toggle(path);
     else if (ev.key === 'ArrowLeft' && dir && nav.isOpen(path)) nav.toggle(path);
-    else if (ev.key === 'Enter' && cur && !virt(path)) dir ? cdHere(path) : openFile(path);
+    else if (ev.key === 'Enter' && cur && !virt(path)) dir ? cdHere(path) : openEntry(path);
     else return;
     ev.preventDefault();
   });
@@ -1364,7 +1560,10 @@
         { label: '在向右分割的窗格開啟', disabled: !pane, run: () => split('row', pane, { cwd: e.path }) },
         '-',
       ] : [
-        { label: '開啟', key: '按兩下', run: () => openFile(e.path) },
+        ...(isMd(e.path) ? [
+          { label: '預覽', key: settings.mdPreview ? '按兩下' : '', run: () => openMd(e.path) },
+          { label: '用預設程式開啟', key: settings.mdPreview ? '' : '按兩下', run: () => openFile(e.path) },
+        ] : [{ label: '開啟', key: '按兩下', run: () => openFile(e.path) }]),
         '-',
       ]),
       { label: '把路徑貼到終端機', disabled: !pane?.alive, run: () => insertPath([e.path]) },
@@ -1512,6 +1711,7 @@
     root.style.setProperty('--fg', s.foreground);
     root.style.setProperty('--ui-scale', String((Number(settings.uiScale) || 100) / 100));
     root.style.setProperty('--side-w', `${settings.sideWidth}px`);
+    root.style.setProperty('--md-w', `${settings.mdWidth}px`);
     document.body.classList.toggle('no-side', !settings.sidebar);
     appWindow?.setTheme?.(s.light ? 'light' : 'dark').catch?.(() => {});
     const opts = termOptions();
@@ -1887,6 +2087,21 @@
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
           case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;
+          case 'file_mtime': return window.__mdMtime || 1;
+          case 'read_file': {
+            if (/\.(md|markdown)$/i.test(a.path)) {
+              const docs = window.__mdDocs || {};
+              const text = docs[a.path] ?? (a.path.endsWith('other.md') ? '# 另一份文件\n\n[回到上一份](notes.md)\n' :
+                `# 本機 PC 部署檢查清單\n\n執行用的濃縮版檢查清單，完整指令見 [local-pc-deploy](other.md)。\n\n---\n\n## 0. 前置確認\n\n- [ ] Windows 10 22H2 / Windows 11，64-bit\n- [x] BIOS/UEFI 已啟用 Intel VT-x 或 AMD-V\n- [ ] 8GB RAM / 30GB 空間起（建議 16GB / SSD）\n\n## 1. 安裝環境\n\n| 項目 | 指令 |\n|---|---|\n| WSL2 | \`wsl --install\` |\n| Docker | \`winget install --exact --id Docker.DockerDesktop\` |\n\n\`\`\`powershell\ndocker version\ndocker compose version\n\`\`\`\n\n> 正式機資料從零開始，不搬開發機資料。\n\n![logo](logo.png)\n\n<script>alert(1)</script><img src=x onerror="window.__xss=1">\n\n[跳到安裝](#1-安裝環境) · [官網](https://example.com)\n`);
+              return new TextEncoder().encode(text).buffer;
+            }
+            if (/\.png$/i.test(a.path)) {
+              const c = document.createElement('canvas'); c.width = 120; c.height = 60;
+              const g = c.getContext('2d'); g.fillStyle = '#22d3ee'; g.fillRect(0, 0, 120, 60);
+              return await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer();
+            }
+            throw new Error('not found');
+          }
           case 'wallpaper_info': return { path: '/mock/wallpaper.png', modified: 1 };
           case 'read_wallpaper': {
             const c = document.createElement('canvas');

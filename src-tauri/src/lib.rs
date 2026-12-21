@@ -170,6 +170,45 @@ async fn read_wallpaper() -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+// ---------- Markdown preview ----------
+
+/// Files the preview may read: Markdown and plain text, and the pictures a
+/// Markdown file shows. Nothing else, and nothing larger than 20 MB.
+const PREVIEW_EXTS: &[&str] = &["md", "markdown", "mdx", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico"];
+const PREVIEW_MAX: u64 = 20 << 20;
+
+fn preview_path(path: &str) -> Result<std::path::PathBuf, String> {
+    let p = std::path::PathBuf::from(path);
+    let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if !p.is_absolute() || !PREVIEW_EXTS.contains(&ext.as_str()) {
+        return Err("無法預覽這種檔案".into());
+    }
+    Ok(p)
+}
+
+#[tauri::command]
+async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let p = preview_path(&path)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let len = std::fs::metadata(&p).map_err(|e| e.to_string())?.len();
+        if len > PREVIEW_MAX {
+            return Err("檔案太大，無法預覽".to_string());
+        }
+        std::fs::read(&p).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// When a previewed file last changed (ms), so the preview can follow edits.
+#[tauri::command]
+fn file_mtime(path: String) -> Option<u64> {
+    let p = preview_path(&path).ok()?;
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
 // ---------- file sidebar (see files.rs) ----------
 
 #[tauri::command]
@@ -310,7 +349,7 @@ pub fn run() {
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
             take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
-            set_backdrop, wallpaper_info, read_wallpaper, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
+            set_backdrop, wallpaper_info, read_wallpaper, read_file, file_mtime, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winky");
@@ -319,6 +358,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_reads_only_markdown_and_pictures() {
+        let dir = std::env::temp_dir();
+        assert!(preview_path(&dir.join("a.md").to_string_lossy()).is_ok());
+        assert!(preview_path(&dir.join("b.PNG").to_string_lossy()).is_ok());
+        assert!(preview_path(&dir.join(".env").to_string_lossy()).is_err());
+        assert!(preview_path(&dir.join("id_rsa").to_string_lossy()).is_err());
+        assert!(preview_path(&dir.join("x.exe").to_string_lossy()).is_err());
+        assert!(preview_path("relative/a.md").is_err());
+    }
 
     fn args(a: &[&str]) -> Vec<String> {
         std::iter::once("Winky.exe").chain(a.iter().copied()).map(String::from).collect()

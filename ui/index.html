@@ -12,6 +12,8 @@
   <script src="vendor/xterm/addon-web-links.js"></script>
   <script src="vendor/xterm/addon-unicode11.js"></script>
   <script src="vendor/xterm/addon-webgl.js"></script>
+  <script src="vendor/markdown/marked.min.js"></script>
+  <script src="vendor/markdown/purify.min.js"></script>
 </head>
 <body>
   <div id="app">
@@ -35,7 +37,19 @@
         <div class="spacer"></div>
         <button class="icon" id="open-settings" title="設定（Ctrl+,）">⚙</button>
       </div>
-      <div id="panes"></div>
+      <div id="work">
+        <div id="panes"></div>
+        <div id="md-resizer" hidden title="拖曳調整寬度"></div>
+        <aside id="mdview" hidden>
+          <div class="md-head">
+            <button class="icon" id="md-back" title="上一頁" disabled>←</button>
+            <span class="md-name" id="md-name"></span>
+            <button class="icon" id="md-open" title="用預設程式開啟">↗</button>
+            <button class="icon" id="md-close" title="關閉預覽（Esc）">✕</button>
+          </div>
+          <article class="md-body" id="md-body" tabindex="-1"></article>
+        </aside>
+      </div>
       <div id="searchbar" hidden>
         <input id="search-input" placeholder="搜尋" spellcheck="false">
         <span id="search-count"></span>
@@ -164,6 +178,7 @@
           <label class="row check"><input type="checkbox" id="s-sidebar">顯示左側檔案總覽</label>
           <label class="row check"><input type="checkbox" id="s-follow">檔案總覽跟隨目前終端機的資料夾</label>
           <label class="row check"><input type="checkbox" id="s-autoUpdate">啟動時自動檢查更新</label>
+          <label class="row check"><input type="checkbox" id="s-mdPreview">Markdown 檔案（.md）在 Winky 裡預覽（側欄按兩下；終端機裡按住 Ctrl 點檔案路徑）</label>
           <label class="row check"><input type="checkbox" id="s-restoreSession">啟動時還原上次的分頁與分割（不會重新執行指令）</label>
           <label class="row check"><input type="checkbox" id="s-cmdNotify">指令執行較久時，完成或失敗就通知我（視窗不在前景時）</label>
           <label class="row">「執行較久」是指超過（秒）
