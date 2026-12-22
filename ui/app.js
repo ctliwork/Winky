@@ -1343,8 +1343,8 @@
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Minus' || ev.code === 'NumpadSubtract')) setZoom(zoom - 1);
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Digit0' || ev.code === 'Numpad0')) setZoom(0);
     else if (inField) done = false;
-    // Shift+←／→: the tab on the left／right (with one tab the shell keeps the keys).
-    else if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && tabs.length > 1) cycleTab(ev.key === 'ArrowLeft' ? -1 : 1);
+    // Ctrl+←／→: the tab on the left／right (with one tab the shell keeps the keys).
+    else if (ctrl && !ev.shiftKey && !ev.altKey && !ev.isComposing && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && tabs.length > 1) cycleTab(ev.key === 'ArrowLeft' ? -1 : 1);
     else if (ctrl && !ev.altKey && k === 'c' && (ev.shiftKey || focusPane()?.xt.hasSelection())) {
       const xt = focusPane()?.xt;
       if (xt?.hasSelection()) { copyText(xt.getSelection()); xt.clearSelection(); }
