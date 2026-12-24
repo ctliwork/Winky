@@ -12,6 +12,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Winky",
         "width": 1000,
         "height": 640,

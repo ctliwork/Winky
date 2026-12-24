@@ -14,6 +14,7 @@
   const listen = (name, cb) => backend.listen(name, cb);
   const appWindow = T?.window?.getCurrentWindow?.();
   let isWin = /Windows/.test(navigator.userAgent);
+  let elevated = false; // this window runs as administrator (see "as administrator")
   let info = { version: '', os: isWin ? 'windows' : 'linux', windows_build: 0 };
 
   // ---------- settings ----------
@@ -533,8 +534,9 @@
     }
     if (active) {
       const t = tabTitle(active);
-      document.title = t;
-      appWindow?.setTitle?.(`${t} — Winky`).catch?.(() => {});
+      const who = elevated ? '系統管理員: ' : '';
+      document.title = who + t;
+      appWindow?.setTitle?.(`${who}${t} — Winky`).catch?.(() => {});
     }
   }
 
@@ -976,7 +978,7 @@
       const mi = h('div', `mi${it.disabled ? ' disabled' : ''}`);
       mi.appendChild(h('span', '', it.label));
       if (it.key) mi.appendChild(h('span', 'k', it.key));
-      mi.addEventListener('click', () => { hideMenu(); it.run(); });
+      mi.addEventListener('click', (ev) => { hideMenu(); it.run(ev); });
       menuEl.appendChild(mi);
     }
     menuEl.hidden = false;
@@ -1022,6 +1024,7 @@
   function tabMenu(ev, tab) {
     showMenu(ev.clientX, ev.clientY, [
       { label: '複製分頁', run: () => newTab({ profile: tab.focus?.profile, launcher: tab.focus?.launcher, cwd: tab.focus?.cwd || null }) },
+      ...(elevated || !isWin ? [] : [{ label: `${SHIELD} 以系統管理員身分複製分頁`, run: () => openAdmin(tab.focus?.profile || defaultProfile(), tab.focus?.cwd || null) }]),
       { label: '向右分割', run: () => { showTab(tab); split('row'); } },
       { label: '向下分割', run: () => { showTab(tab); split('col'); } },
       '-',
@@ -1043,14 +1046,29 @@
     showMenu(x, y, [
       ...assistantMenuItems(),
       '-',
-      ...profiles.map((p, i) => ({ label: p.name + (p.id === defaultProfile() ? '（預設）' : ''), key: i < 9 ? `Ctrl+Shift+${i + 1}` : '', run: () => newTab({ profile: p.id }) })),
+      // Ctrl+click: as administrator, in a window of its own (as in Windows Terminal).
+      ...profiles.map((p, i) => ({ label: p.name + (p.id === defaultProfile() ? '（預設）' : ''), key: i < 9 ? `Ctrl+Shift+${i + 1}` : '', run: (ev) => (ev?.ctrlKey && !elevated ? openAdmin(p.id) : newTab({ profile: p.id })) })),
+      ...(elevated || !isWin ? [] : [
+        { label: `${SHIELD} 以系統管理員身分開啟 ${profileOf(defaultProfile()).name}`, run: () => openAdmin(defaultProfile()) },
+        { label: '（按住 Ctrl 點上面的 Shell＝以系統管理員身分開啟）', disabled: true, run: () => {} },
+      ]),
       '-',
       ...layoutMenuItems(),
       '-',
       { label: '設定', key: 'Ctrl+,', run: openSettings },
     ]);
   }
-  $('#new-tab').addEventListener('click', () => newTab());
+  $('#new-tab').addEventListener('click', (ev) => (ev.ctrlKey && !elevated && isWin ? openAdmin(defaultProfile()) : newTab()));
+
+  // ---------- as administrator ----------
+  // A tab as administrator opens Winky again, elevated (Windows asks first),
+  // in a window of its own, as Windows Terminal does: a program that isn't
+  // elevated can't host an elevated shell. It gets this window's settings.
+  const SHIELD = '🛡';
+  function openAdmin(profile, cwd = newTabDir()) {
+    invoke('open_elevated', { profile, dir: cwd || null, settings: JSON.stringify(settings) })
+      .catch((err) => toast('無法以系統管理員身分開啟', String(err)));
+  }
   $('#new-ai').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, assistantMenuItems()); });
   $('#new-tab-menu').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); profileMenu(r.left, r.bottom + 4); });
   // The window has no title bar: the caption buttons are the page's, and the
@@ -2123,6 +2141,15 @@
     applySettings();
     const start = await invoke('take_start_dir').catch(() => ({ dir: '', asked: false }));
     let dir = start.dir;
+    // An administrator window (see "as administrator"): the settings of the
+    // window that asked for it, a shield, and just the tab asked for.
+    elevated = !!start.elevated;
+    if (elevated) {
+      try { Object.assign(settings, JSON.parse(start.settings || '{}')); save(); } catch {}
+      applySettings();
+      document.documentElement.classList.add('admin');
+      $('#admin-badge').hidden = false;
+    }
     // The folder to start in (settings → Shell 與啟動), unless one was asked for.
     const own = defaultDir();
     if (!start.asked && own) {
@@ -2132,8 +2159,9 @@
     side.root = dir || '';
     nav.load().then(() => side.root && nav.reveal(side.root));
     // Last time's tabs, then (when opened from Explorer) a tab in that folder.
-    const restored = settings.restoreSession ? openLayout(lastSession(), { run: false }) : 0;
-    if (!restored || start.asked) newTab({ cwd: dir || null });
+    const restored = settings.restoreSession && !elevated ? openLayout(lastSession(), { run: false }) : 0;
+    const profile = profiles.some((p) => p.id === start.profile) ? start.profile : undefined;
+    if (!restored || start.asked) newTab({ cwd: dir || null, profile });
     if (settings.autoUpdate && T) setTimeout(() => checkUpdate(false), 4000);
   })();
 
@@ -2153,10 +2181,11 @@
       listen: async (name, cb) => { (handlers[name] ||= []).push(cb); return () => {}; },
       invoke: async (cmd, a = {}) => {
         switch (cmd) {
-          case 'app_info': return { version: '0.1.0-dev', os: 'linux', windows_build: 0 };
+          case 'app_info': return { version: '0.1.0-dev', os: window.__mockOs || 'linux', windows_build: 0 };
           case 'profiles': return [{ id: 'default', name: 'bash' }, { id: 'zsh', name: 'zsh' }];
           case 'assistants': return [{ id: 'claude', installed: true }, { id: 'codex', installed: false }];
-          case 'take_start_dir': return { dir: '/home/demo', asked: false };
+          case 'take_start_dir': return window.__mockAdmin ? { dir: '/home/demo', asked: false, elevated: true, profile: 'zsh', settings: JSON.stringify({ fontSize: 17 }) } : { dir: '/home/demo', asked: false };
+          case 'open_elevated': (window.__adminCalls ||= []).push(a); return null;
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
           case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;

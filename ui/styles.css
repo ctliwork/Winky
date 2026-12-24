@@ -312,3 +312,10 @@ code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4p
 #win-max .restore { display: none; }
 :root.maximized #win-max .max { display: none; }
 :root.maximized #win-max .restore { display: inline; }
+
+/* An administrator window (see "as administrator" in app.js) */
+#admin-badge {
+  flex: none; align-self: center; font-size: 12px; font-weight: 600; padding: 2px 8px; margin: 0 4px;
+  border-radius: 10px; background: rgba(245, 165, 36, 0.18); color: #f5a524; white-space: nowrap;
+}
+#admin-badge[hidden] { display: none; }

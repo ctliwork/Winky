@@ -1,3 +1,4 @@
+mod elevate;
 mod files;
 mod pty;
 mod shell;
@@ -36,18 +37,55 @@ fn clean_dir(d: &str) -> String {
 #[derive(Default)]
 struct StartDir(Mutex<Option<String>>);
 
+/// How this copy was started (see elevate.rs): as administrator, with a profile.
+struct Launch {
+    elevated: bool,
+    profile: Option<String>,
+}
+
 #[derive(Serialize)]
 struct Start {
     dir: String,
     /// A folder was asked for (Explorer's "Open in Winky"), not just home.
     asked: bool,
+    /// This window runs as administrator.
+    elevated: bool,
+    /// The shell to open first (the elevated copy's).
+    profile: Option<String>,
+    /// The settings of the window that asked for this elevated one.
+    settings: Option<String>,
+}
+
+/// The settings handed to an elevated copy: it has its own web storage.
+fn admin_settings_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join("admin-settings.json"))
 }
 
 /// The folder for the first tab: the one asked for, once.
 #[tauri::command]
-fn take_start_dir(start: State<'_, StartDir>) -> Start {
+fn take_start_dir(app: AppHandle, start: State<'_, StartDir>, launch: State<'_, Launch>) -> Start {
     let asked = start.0.lock().unwrap().take();
-    Start { dir: pty::start_dir(asked.as_deref()).to_string_lossy().to_string(), asked: asked.is_some() }
+    let settings = if launch.elevated { admin_settings_file(&app).and_then(|f| std::fs::read_to_string(f).ok()) } else { None };
+    Start {
+        dir: pty::start_dir(asked.as_deref()).to_string_lossy().to_string(),
+        asked: asked.is_some(),
+        elevated: launch.elevated,
+        profile: launch.profile.clone(),
+        settings,
+    }
+}
+
+/// Opens `profile` in `dir` in a new window as administrator (Windows asks).
+#[tauri::command]
+async fn open_elevated(app: AppHandle, profile: String, dir: Option<String>, settings: String) -> Result<(), String> {
+    if elevate::profile_arg(&["".into(), format!("--profile={profile}")]).is_none() {
+        return Err("unknown profile".into());
+    }
+    if let Some(f) = admin_settings_file(&app) {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, settings);
+    }
+    tauri::async_runtime::spawn_blocking(move || elevate::relaunch(&profile, dir.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -358,9 +396,12 @@ async fn install_update(app: AppHandle, pending: State<'_, PendingUpdate>) -> Re
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
-    tauri::Builder::default()
+    // An administrator window is a copy of its own (see elevate.rs).
+    let elevated = elevate::is_elevated();
+    let mut builder = tauri::Builder::default();
+    if !elevated {
         // Must come first: a second launch opens a tab here and quits.
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -368,14 +409,28 @@ pub fn run() {
             }
             let dir = dir_arg(&args).unwrap_or(cwd);
             let _ = app.emit("open-dir", dir);
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(PendingUpdate::default())
         .manage(pty::Sessions::default())
         .manage(StartDir(Mutex::new(dir_arg(&args))))
+        .manage(Launch { elevated, profile: elevate::profile_arg(&args) })
+        .setup(move |app| {
+            // The window, made here so an administrator copy gets web storage of
+            // its own: WebView2 can't share one between elevated and not.
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window")?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            if elevated {
+                window = window.data_directory(app.path().app_local_data_dir()?.join("EBWebView-admin"));
+            }
+            window.build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
+            take_start_dir, open_elevated, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
             set_backdrop, wallpaper_info, read_wallpaper, read_file, file_mtime, clipboard_write, clipboard_read, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
