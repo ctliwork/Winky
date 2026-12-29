@@ -286,7 +286,8 @@
     // (see attachMouse): not every step of a drag, nor a search match.
     xt.textarea?.addEventListener('focus', () => setFocus(pane));
     attachMouse(pane);
-    new ResizeObserver(() => fitPane(pane)).observe(pane.host);
+    pane.resizeObserver = new ResizeObserver(() => fitPane(pane));
+    pane.resizeObserver.observe(pane.host);
     // Fit now, so the shell starts at the pane's size rather than 80×24.
     if (pane.host.clientWidth && pane.host.clientHeight) try { pane.fit.fit(); } catch {}
     fitPane(pane);
@@ -426,17 +427,30 @@
     else if (dir > 0) pane.xt.scrollToBottom();
   }
 
-  function setGpu(pane, on) {
+  function setGpu(pane, on, defer = true) {
+    clearTimeout(pane.gpuTimer);
+    if (!pane.xt) return; // New tabs are shown before startPane.
+    on = on && pane.tab === active;
     if (on && !pane.webgl && window.WebglAddon) {
+      // Keep xterm's DOM renderer during rapid tab switches and layout restore.
+      if (defer) {
+        pane.gpuTimer = setTimeout(() => setGpu(pane, settings.gpu, false), 180);
+        return;
+      }
       try {
         const gl = new window.WebglAddon.WebglAddon();
-        gl.onContextLoss(() => { gl.dispose(); pane.webgl = null; });
+        gl.onContextLoss(() => { if (pane.webgl === gl) setGpu(pane, false); });
         pane.xt.loadAddon(gl);
         pane.webgl = gl;
       } catch { pane.webgl = null; }
     } else if (!on && pane.webgl) {
-      pane.webgl.dispose();
+      const gl = pane.webgl;
       pane.webgl = null;
+      // The addon removes its canvas but does not explicitly release its context.
+      const contexts = [...pane.host.querySelectorAll('.xterm-screen > canvas')]
+        .map(canvas => canvas.getContext('webgl2')).filter(Boolean);
+      gl.dispose();
+      for (const ctx of contexts) ctx.getExtension('WEBGL_lose_context')?.loseContext();
     }
   }
 
@@ -480,10 +494,17 @@
   }
 
   function showTab(tab) {
+    const previous = active;
     active = tab;
+    if (previous && previous !== tab) {
+      for (const p of panesIn(previous)) setGpu(p, false);
+    }
     for (const t of tabs) t.root.classList.toggle('on', t === tab);
     renderTabs();
-    for (const p of panesIn(tab)) fitPane(p);
+    for (const p of panesIn(tab)) {
+      setGpu(p, settings.gpu);
+      fitPane(p);
+    }
     focusTerm(tab.focus);
     if (settings.follow && tab.focus?.cwd) side.setRoot(tab.focus.cwd);
     closeSearch(false);
@@ -630,6 +651,11 @@
   }
 
   function disposePane(pane) {
+    pane.resizeObserver?.disconnect();
+    fitQueued.delete(pane);
+    clearTimeout(pane.queueTimer);
+    clearTimeout(pane.quietTimer);
+    setGpu(pane, false);
     if (pane.alive) invoke('pty_close', { id: pane.id }).catch(() => {});
     pane.alive = false;
     panes.delete(pane.id);
