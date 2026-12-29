@@ -35,7 +35,7 @@ TILE = (24, 24, 1000, 1000)
 RADIUS = 220
 # The face is drawn in its original 1024 grid and scaled up by K around its
 # centre, so it fills the tile and reads at taskbar size.
-K = 1.38 if SMALL else 1.32
+K = 1.21 if SMALL else 1.16
 BOLD = 1.3 if SMALL else 1.0
 FC = (500, 570)
 F = lambda x, y: ((x - FC[0]) * K + 512, (y - FC[1]) * K + 500)
