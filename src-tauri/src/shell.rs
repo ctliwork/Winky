@@ -421,7 +421,11 @@ mod tests {
         let p = super::places();
         assert!(!p.home.is_empty());
         assert!(!p.drives.is_empty());
-        assert!(p.pinned.iter().all(|q| std::path::Path::new(&q.path).is_dir()));
+        assert!(p.pinned.iter().all(|q| if q.shell {
+            super::is_shell_place(&q.path)
+        } else {
+            std::path::Path::new(&q.path).is_dir()
+        }));
     }
 
     #[test]

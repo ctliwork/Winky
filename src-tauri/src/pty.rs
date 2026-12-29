@@ -504,7 +504,8 @@ mod tests {
                 sessions.write(1, "\x1b[1;1R").unwrap();
                 answered = true;
             }
-            if !echoed && (t.contains('>') || t.contains('$') || t.contains('#') || t.contains('%')) {
+            // Custom PowerShell prompts may contain no ASCII prompt character.
+            if !echoed && (t.contains("\x1b]133;B") || t.contains('>') || t.contains('$') || t.contains('#') || t.contains('%')) {
                 echoed = true;
                 std::thread::sleep(Duration::from_millis(500));
                 sessions.write(1, "echo rust-term-ok\r").unwrap();
