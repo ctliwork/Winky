@@ -3,6 +3,8 @@ mod files;
 mod pty;
 mod shell;
 mod wallpaper;
+#[cfg(windows)]
+mod memory;
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -426,7 +428,9 @@ pub fn run() {
             if elevated {
                 window = window.data_directory(app.path().app_local_data_dir()?.join("EBWebView-admin"));
             }
-            window.build()?;
+            let _main = window.build()?;
+            #[cfg(windows)]
+            memory::watch(&_main);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -293,20 +293,36 @@
     fitPane(pane);
     pane.alive = true;
     pane.started = Date.now();
+    openShell(pane);
+    setFocus(pane);
+    if (pane.tab === active) focusTerm(pane);
+  }
+
+  function openShell(pane) {
+    const xt = pane.xt;
     pane.opening = true;
     const opened = { cols: xt.cols, rows: xt.rows };
     invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, ...opened })
       .then(() => {
         pane.opening = false;
+        // A close may have arrived before Rust installed the new session.
+        if (!panes.has(pane.id)) {
+          invoke('pty_close', { id: pane.id }).catch(() => {});
+          return;
+        }
         if (pane.startCmd) setTimeout(() => runStartCmd(pane), 5000); // a shell that marks no prompt
         // The pane may have changed size while the shell started (a resize
         // sent then would have been lost): a TUI such as Claude Code would
         // otherwise keep drawing at the old width.
         if (pane.alive && (xt.cols !== opened.cols || xt.rows !== opened.rows)) invoke('pty_resize', { id: pane.id, cols: xt.cols, rows: xt.rows }).catch(() => {});
       })
-      .catch((err) => { pane.opening = false; pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
-    setFocus(pane);
-    if (pane.tab === active) focusTerm(pane);
+      .catch((err) => {
+        if (!panes.has(pane.id)) return;
+        pane.opening = false;
+        pane.alive = false;
+        xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`);
+        showEnded(pane);
+      });
   }
 
   // ---------- command blocks ----------
@@ -656,7 +672,7 @@
     clearTimeout(pane.queueTimer);
     clearTimeout(pane.quietTimer);
     setGpu(pane, false);
-    if (pane.alive) invoke('pty_close', { id: pane.id }).catch(() => {});
+    if (pane.alive && !pane.opening) invoke('pty_close', { id: pane.id }).catch(() => {});
     pane.alive = false;
     panes.delete(pane.id);
     try { pane.xt?.dispose(); } catch {}
@@ -759,8 +775,7 @@
     pane.xt.write('\r\n');
     pane.alive = true;
     pane.started = Date.now();
-    invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, cols: pane.xt.cols, rows: pane.xt.rows })
-      .catch((err) => { pane.alive = false; pane.xt.write(`\r\n無法啟動 Shell：${err}\r\n`); showEnded(pane); });
+    openShell(pane);
     focusTerm(pane);
   }
 
@@ -2247,6 +2262,9 @@
           case 'list_dir':
             if (a.path !== '/' && !a.path.startsWith('/home')) throw new Error('找不到資料夾');
             return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
+          case 'pty_close':
+            delete lines[a.id];
+            return null;
           case 'pty_resize':
             if (lines[a.id]) Object.assign(lines[a.id], { cols: a.cols, rows: a.rows });
             return null;
@@ -2255,8 +2273,13 @@
             await new Promise((r) => setTimeout(r, 250));
             lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo', ai: a.launcher, cols: a.cols, rows: a.rows };
             window.__mockPty = lines;
-            if (a.launcher) setTimeout(() => emit('pty-data', { id: a.id, data: enc(`\x1b[38;5;209m✳ Welcome to ${a.launcher === 'claude' ? 'Claude Code' : 'Codex'}\x1b[0m (preview)\r\n  cwd: ${lines[a.id].cwd}\r\n\r\n> `) }), 30);
-            else setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Winky (browser preview)\r\n${prompt(a.id)}`) }), 30);
+            setTimeout(() => {
+              if (!lines[a.id]) return;
+              const greeting = a.launcher
+                ? `\x1b[38;5;209m✳ Welcome to ${a.launcher === 'claude' ? 'Claude Code' : 'Codex'}\x1b[0m (preview)\r\n  cwd: ${lines[a.id].cwd}\r\n\r\n> `
+                : `Welcome to Winky (browser preview)\r\n${prompt(a.id)}`;
+              emit('pty-data', { id: a.id, data: enc(greeting) });
+            }, 30);
             return null;
           case 'pty_write': {
             const l = lines[a.id];

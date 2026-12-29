@@ -1,5 +1,23 @@
 # 異動紀錄
 
+## CHG-004（C 一般異動）BUG-003 已關閉窗格與最小化記憶體
+
+基準 `51ac3bb`。Edge 堆積快照的保留路徑從 DOMTimer 經 CursorBlinkStateManager、WebGL 繪製器及連結提供者指向已關閉窗格。隨附的 addon-webgl.js 將游標閃爍管理器存成 MutableDisposable，卻未註冊到繪製器的釋放清單。本次僅將該物件包入 `this._register(...)`。更新套件時，先確認上游是否已修正，再執行 [窗格回收測試](../../scripts/test-pane-cleanup.cjs)。
+
+開啟與關閉 7 個窗格共 5 輪，再立即關閉尚在啟動的窗格。回收後，弱參照仍可取得的已關閉窗格由 6 個降至 0 個。模擬後端原本沒有處理關閉事件，修正後僅餘 1 個開啟中的工作階段。前端等待非同步開啟完成後才關閉已移除窗格的 PTY。模擬工作階段數不可推算原生程序數。
+
+Edge 模擬介面同一輪比較，8 頁私人記憶體 298 → 307 MiB，切換後 320 → 323 MiB，關回單頁 323 → 308 MiB。單次結果有波動，無法確認固定降幅，也未證實原先 47 MiB 差額全由游標計時器造成。
+
+### DEC-001 最小化才要求 WebView2 降低記憶體用量
+
+背景仍須接收 PTY 輸出，因此採用 [MemoryUsageTargetLevel](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19)，避免暫停腳本。僅失焦時維持正常模式。還原視窗後可能有重新載入記憶體的成本。無法取得 ICoreWebView2_19 時沿用執行階段預設行為。
+
+在獨立 WebView2 159.0.4402.78 測試視窗載入模擬 UI，開 8 頁後關回單頁。最小化等待 4 秒，設定 Low 再等 5 秒。兩輪程序工作集加總分別為 409 → 305、432 → 308 MiB，私人記憶體為 233 → 233、256 → 236 MiB。工作集包含共享頁面，不能視為系統實際釋放量。計時器在 Low 下仍有執行。在 Windows 的 src-tauri 執行 [cargo run --example check_memory](../../src-tauri/examples/check_memory.rs)，以獨立空白視窗驗證兩輪最小化與還原，讀回 Normal → Low → Normal。
+
+## CHG-005（C 一般異動）Windows 測試相容性
+
+本機原測試 15/17 通過。測試改為辨認 OSC 133;B 提示符結束標記，並依快速存取項目類型檢查資料夾或 Shell CLSID。未修改這兩項正式功能。重新執行 `cargo test --locked`，17/17 通過。
+
 ## CHG-003（C 一般異動）BUG-002 背景分頁保留 WebGL
 
 基準 `23c918d` 的 Edge 模擬測試開啟 8 個單窗格分頁後，只有一頁可見，仍有 8 個 WebGL 實例。預期只保留可見窗格的繪製資源。以 [回歸測試](../../scripts/test-tab-memory.cjs) 比較開啟、分割、切換及關閉後的私人記憶體。
